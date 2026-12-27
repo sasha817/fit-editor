@@ -1,3 +1,5 @@
+import styles from './DownloadJSON.module.css';
+
 export function DownloadJSON({ data, fileName }: { data: any; fileName: string }) {
   const handleDownload = () => {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -11,16 +13,7 @@ export function DownloadJSON({ data, fileName }: { data: any; fileName: string }
   };
 
   return (
-    <button
-      onClick={handleDownload}
-      style={{
-        backgroundColor: '#007bff',
-        color: 'white',
-        padding: '0.6rem 1.2rem',
-        borderRadius: '5px',
-        cursor: 'pointer'
-      }}
-    >
+    <button onClick={handleDownload} className={styles.button}>
       Export Data
     </button>
   );

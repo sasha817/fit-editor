@@ -1,0 +1,30 @@
+.uploadContainer {
+  margin: var(--space-4) 0;
+  text-align: center;
+}
+
+.fileInput {
+  display: none;
+}
+
+.fileLabel {
+  display: inline-block;
+  background-color: var(--color-primary);
+  color: var(--color-neutral-50);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font-weight: 500;
+  transition: background-color 0.15s;
+}
+
+.fileLabel:hover {
+  background-color: var(--color-primary-hover);
+}
+
+.fileName {
+  margin-top: var(--space-2);
+  font-style: italic;
+  color: var(--color-neutral-600);
+  font-size: var(--font-size-sm);
+}

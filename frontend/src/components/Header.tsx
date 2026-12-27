@@ -1,14 +1,10 @@
 import React from 'react';
+import styles from './Header.module.css';
 
 const Header: React.FC = () => {
   return (
-    <header style={{
-      backgroundColor: '#004d99',
-      color: 'white',
-      padding: '1rem 2rem',
-      textAlign: 'center'
-    }}>
-      <h1>Fit file editor for swim activities</h1>
+    <header className={styles.header}>
+      <h1 className={styles.title}>Fit file editor for swim activities</h1>
     </header>
   );
 };

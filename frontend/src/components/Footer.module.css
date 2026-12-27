@@ -1,0 +1,12 @@
+.footer {
+  margin-top: var(--space-8);
+  padding: var(--space-4);
+  background-color: var(--color-neutral-100);
+  color: var(--color-neutral-500);
+  text-align: center;
+  font-size: var(--font-size-sm);
+}
+
+.footer p {
+  margin: 0;
+}
