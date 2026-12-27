@@ -3,10 +3,29 @@
   color: var(--color-neutral-50);
   padding: var(--space-4) var(--space-8);
   text-align: center;
+  position: relative;
 }
 
 .title {
   margin: 0;
   font-size: var(--font-size-2xl);
   font-weight: 700;
+}
+
+.themeToggle {
+  position: absolute;
+  right: var(--space-4);
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: var(--font-size-xl);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  transition: background-color 0.15s;
+}
+
+.themeToggle:hover {
+  background-color: rgba(255, 255, 255, 0.1);
 }

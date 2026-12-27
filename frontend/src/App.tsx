@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import FileUpload from './components/FileUpload';
@@ -16,6 +16,19 @@ const App: React.FC = () => {
   const [fixPreview, setFixPreview] = useState<any>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('theme');
+    return (saved as 'light' | 'dark') || 'light';
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme(prev => prev === 'light' ? 'dark' : 'light');
+  };
 
   const toggleRow = (index: number) => {
     setExpandedRows(prev => {
@@ -208,7 +221,7 @@ const App: React.FC = () => {
 
   return (
     <div className={styles.container}>
-      <Header />
+      <Header theme={theme} onToggleTheme={toggleTheme} />
 
       <main className={styles.main}>
         <p className={styles.intro}>
