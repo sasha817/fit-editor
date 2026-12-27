@@ -34,6 +34,8 @@ const FIELD = {
   },
   SESSION: {
     TOTAL_DISTANCE: 9,        // uint32, scale 100 (centimeters)
+    POOL_LENGTH: 44,          // uint16, scale 100 (centimeters)
+    POOL_LENGTH_UNIT: 46,     // displayMeasure enum
     NUM_LENGTHS: 33,          // uint16
     NUM_ACTIVE_LENGTHS: 47,   // uint16
     MESSAGE_INDEX: 254,       // uint16
@@ -66,10 +68,17 @@ interface PatchResult {
 /**
  * Apply semi-automatic fixes via binary patching.
  * Returns a new Buffer with modifications applied.
+ *
+ * @param originalBuffer - Original FIT file buffer
+ * @param semiAutomatic - Whether to apply semi-automatic fixes
+ * @param poolLengthOverride - Optional pool length in meters to override
+ * @param poolLengthUnit - Optional pool length unit ("metric" or "statute")
  */
 export function patchFitFile(
   originalBuffer: Buffer,
-  semiAutomatic = true
+  semiAutomatic = true,
+  poolLengthOverride?: number,
+  poolLengthUnit?: string
 ): PatchResult {
   const log: string[] = [];
 
@@ -90,7 +99,36 @@ export function patchFitFile(
     log.push(...result.log);
   }
 
-  if (changes.length === 0) {
+  // If pool length override is provided, recalculate distances
+  if (poolLengthOverride !== undefined && poolLengthOverride > 0) {
+    log.push(`Pool length override: ${poolLengthOverride}m (${poolLengthUnit || 'metric'})`);
+
+    // Recalculate all lap distances: numLengths × poolLength
+    fixedLaps.forEach((lap: any) => {
+      if (lap.numLengths > 0) {
+        const oldDistance = lap.totalDistance || 0;
+        lap.totalDistance = lap.numLengths * poolLengthOverride;
+        if (oldDistance !== lap.totalDistance) {
+          log.push(`  Lap distance recalculated: ${oldDistance}m → ${lap.totalDistance}m`);
+        }
+      }
+    });
+
+    // Recalculate session distance: sum of lap distances
+    if (fixedSession) {
+      const totalDistance = fixedLaps.reduce((sum: number, lap: any) => sum + (lap.totalDistance || 0), 0);
+      if (fixedSession.totalDistance !== totalDistance) {
+        log.push(`  Session distance recalculated: ${fixedSession.totalDistance}m → ${totalDistance}m`);
+        fixedSession.totalDistance = totalDistance;
+      }
+      fixedSession.poolLength = poolLengthOverride;
+      if (poolLengthUnit) {
+        fixedSession.poolLengthUnit = poolLengthUnit;
+      }
+    }
+  }
+
+  if (changes.length === 0 && poolLengthOverride === undefined) {
     log.push('No changes to apply — returning original file');
     return { buffer: originalBuffer, changes: [], log };
   }
@@ -233,6 +271,20 @@ export function patchFitFile(
     if (fixedSession.totalDistance !== undefined) {
       // totalDistance is scale 100 (centimeters)
       writeField(workingBuffer, rec, FIELD.SESSION.TOTAL_DISTANCE, Math.round(fixedSession.totalDistance * 100));
+    }
+    if (fixedSession.poolLength !== undefined) {
+      // poolLength is scale 100 (centimeters)
+      writeField(workingBuffer, rec, FIELD.SESSION.POOL_LENGTH, Math.round(fixedSession.poolLength * 100));
+      log.push(`  Session poolLength → ${fixedSession.poolLength}m`);
+    }
+    if (fixedSession.poolLengthUnit !== undefined) {
+      // Map unit string to displayMeasure enum
+      const unitMap: Record<string, number> = { metric: 0, statute: 1 };
+      const unitEnum = unitMap[fixedSession.poolLengthUnit.toLowerCase()];
+      if (unitEnum !== undefined) {
+        writeField(workingBuffer, rec, FIELD.SESSION.POOL_LENGTH_UNIT, unitEnum);
+        log.push(`  Session poolLengthUnit → ${fixedSession.poolLengthUnit} (${unitEnum})`);
+      }
     }
     if (fixedSession.numLengths !== undefined) {
       writeField(workingBuffer, rec, FIELD.SESSION.NUM_LENGTHS, fixedSession.numLengths);

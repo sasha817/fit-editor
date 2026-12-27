@@ -36,12 +36,15 @@ router.post('/export-fit', upload.single('file'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
   const semiAutomatic = req.body.semiAutomatic === 'true';
+  const poolLength = req.body.poolLength ? parseFloat(req.body.poolLength) : undefined;
+  const poolLengthUnit = req.body.poolLengthUnit || undefined;
 
   console.log('=== Binary patch export ===');
   console.log('Semi-automatic fix:', semiAutomatic);
+  console.log('Pool length override:', poolLength, poolLengthUnit);
 
   try {
-    const result = patchFitFile(req.file.buffer, semiAutomatic);
+    const result = patchFitFile(req.file.buffer, semiAutomatic, poolLength, poolLengthUnit);
     result.log.forEach(line => console.log(line));
 
     const baseName = req.file.originalname.replace(/\.fit$/i, '');

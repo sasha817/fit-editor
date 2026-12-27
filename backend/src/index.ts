@@ -32,8 +32,8 @@ app.post('/api/validate', upload.single('file'), async (req: Request, res: Respo
       try {
         const laps = data.laps || [];
         const lengths = data.lengths || [];
-        const pool_length = data.sessions?.[0].pool_length || 25; //ToDo: remove default 25!!
-        const pool_length_unit = data.sessions?.[0].pool_length_unit || undefined;
+        const pool_length = data.sessions?.[0]?.pool_length;
+        const pool_length_unit = data.sessions?.[0]?.pool_length_unit;
 
         if (!laps.length) {
           return res.status(400).json({ error: 'No lap data found in file' });
@@ -83,7 +83,12 @@ app.post('/api/validate', upload.single('file'), async (req: Request, res: Respo
           };
         });
 
-        res.json({ valid: true, intervals: tableData });
+        res.json({
+          valid: true,
+          intervals: tableData,
+          poolLength: pool_length ?? null,
+          poolLengthUnit: pool_length_unit ?? null,
+        });
       } catch (innerErr: any) {
         res.status(500).json({
           error: 'Error reading activity data.',

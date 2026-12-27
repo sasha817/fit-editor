@@ -14,7 +14,8 @@ const App: React.FC = () => {
   const [semiAutomaticFix, setSemiAutomaticFix] = useState(false);
   const [suggestFixes, setSuggestFixes] = useState(true);
   const [fixPreview, setFixPreview] = useState<any>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const [poolLength, setPoolLength] = useState<number | null>(null);
+  const [poolLengthUnit, setPoolLengthUnit] = useState<string>('metric');
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('theme');
@@ -25,6 +26,56 @@ const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('theme', theme);
   }, [theme]);
+
+  // Recalculate lap distances and pace when pool length changes
+  useEffect(() => {
+    if (poolLength === null || poolLength <= 0 || intervals.length === 0) return;
+
+    setIntervals(prev => {
+      const updated = prev.map(interval => {
+        // Pause laps have no lengths — keep distance at 0
+        if (!interval.lengths || interval.lengths.length === 0) {
+          return { ...interval, length: 0, pace: '' };
+        }
+
+        const activeCount = interval.lengths.filter((l: any) => l.type === 'active').length;
+        if (activeCount === 0) {
+          return { ...interval, length: 0, pace: '' };
+        }
+
+        const newDistance = activeCount * poolLength;
+        const time = parseFloat(interval.time) || 0;
+
+        // Recalculate pace per 100m
+        let newPace = '';
+        if (newDistance > 0 && time > 0) {
+          const pacePer100 = (time / newDistance) * 100;
+          const mins = Math.floor(pacePer100 / 60);
+          const secs = Math.round(pacePer100 % 60);
+          newPace = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+        }
+
+        return { ...interval, length: newDistance, pace: newPace };
+      });
+
+      // Also update lap distances in fix preview using the recalculated intervals
+      setFixPreview((prevPreview: any) => {
+        if (!prevPreview || !prevPreview.changes) return prevPreview;
+        return {
+          ...prevPreview,
+          changes: prevPreview.changes.map((change: any) => {
+            const lap = updated[change.lapIndex];
+            if (lap) {
+              return { ...change, lapDistance: lap.length };
+            }
+            return change;
+          }),
+        };
+      });
+
+      return updated;
+    });
+  }, [poolLength]);
 
   const toggleTheme = () => {
     setTheme(prev => prev === 'light' ? 'dark' : 'light');
@@ -112,6 +163,12 @@ const App: React.FC = () => {
         setIntervals(result.intervals);
         setError(null);
         setExpandedRows(new Set());
+        if (result.poolLength) {
+          setPoolLength(result.poolLength);
+        }
+        if (result.poolLengthUnit) {
+          setPoolLengthUnit(result.poolLengthUnit);
+        }
       } else {
         setError(result.error || 'No valid data found.');
         return;
@@ -167,6 +224,10 @@ const App: React.FC = () => {
     }));
     formData.append('edits', JSON.stringify(editsToSend));
     formData.append('semiAutomatic', (applyFixes ?? semiAutomaticFix).toString());
+    if (poolLength !== null && poolLength > 0) {
+      formData.append('poolLength', poolLength.toString());
+      formData.append('poolLengthUnit', poolLengthUnit);
+    }
 
     const response = await fetch(`${import.meta.env.VITE_API_URL}/api/export-fit`, {
       method: 'POST',
@@ -187,36 +248,6 @@ const App: React.FC = () => {
     const timestamp = now.toISOString().replace(/[-:]/g, '').replace('T', '_').split('.')[0];
     link.download = `${baseName}_fixed_${timestamp}.fit`;
     link.click();
-  };
-
-  const handlePreviewFix = async () => {
-    if (!selectedFile) {
-      setError('No file selected');
-      return;
-    }
-
-    setPreviewLoading(true);
-    const formData = new FormData();
-    formData.append('file', selectedFile);
-
-    try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/analyze-fix`, {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Server error: ${errorText}`);
-      }
-
-      const result = await response.json();
-      setFixPreview(result);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setPreviewLoading(false);
-    }
   };
 
   return (
@@ -245,6 +276,31 @@ const App: React.FC = () => {
           />
           Suggest semi-automatic fixes
         </label>
+
+        {intervals.length > 0 && (
+          <div className={styles.poolLengthControl}>
+            <label>
+              Pool length:
+              <input
+                type="number"
+                value={poolLength ?? ''}
+                onChange={(e) => setPoolLength(e.target.value ? parseFloat(e.target.value) : null)}
+                placeholder="25"
+                min="1"
+                step="0.5"
+                style={{ width: '4rem', margin: '0 0.5rem' }}
+              />
+              <select
+                value={poolLengthUnit}
+                onChange={(e) => setPoolLengthUnit(e.target.value)}
+                style={{ marginLeft: '0.5rem' }}
+              >
+                <option value="metric">meters</option>
+                <option value="statute">yards</option>
+              </select>
+            </label>
+          </div>
+        )}
 
         {error && (
           <div className={styles.errorBox}>
@@ -384,45 +440,10 @@ const App: React.FC = () => {
                 />
                 Semi-automatic lap fix
               </label>
-              {semiAutomaticFix && (
-                <Button
-                  variant="secondary"
-                  onClick={handlePreviewFix}
-                  disabled={previewLoading}
-                >
-                  {previewLoading ? 'Analyzing...' : 'Preview Fixes'}
-                </Button>
-              )}
               <Button variant="primary" onClick={() => handleExport()}>
                 Export .FIT File
               </Button>
             </div>
-
-            {fixPreview && (
-              <div className={styles.fixPreviewPanel}>
-                <h3 className={styles.fixPreviewTitle}>Fix Preview</h3>
-                <p>
-                  <strong>{fixPreview.summary.total}</strong> change(s):{' '}
-                  {fixPreview.summary.splits} split(s),{' '}
-                  {fixPreview.summary.merges} merge(s),{' '}
-                  {fixPreview.summary.strokeFixes} stroke fix(es)
-                </p>
-                {fixPreview.changes.length === 0 ? (
-                  <p className={styles.cleanMessage}>No issues detected — file is clean.</p>
-                ) : (
-                  <ul className={styles.fixPreviewList}>
-                    {fixPreview.changes.map((change: any, i: number) => (
-                      <li key={i}>
-                        <strong>Lap {change.lapIndex + 1}</strong> ({change.lapDistance}m): {change.description}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <button onClick={() => setFixPreview(null)} className={styles.closeButton}>
-                  Close
-                </button>
-              </div>
-            )}
           </div>
         )}
       </main>
