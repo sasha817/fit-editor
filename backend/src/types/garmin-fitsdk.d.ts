@@ -1,6 +1,3 @@
-// Minimal shim for @garmin/fitsdk to satisfy the TypeScript compiler.
-// Only declares core classes and methods needed in your project.
-
 declare module '@garmin/fitsdk' {
   export class Stream {
     static fromBuffer(buffer: Buffer): any;
@@ -17,20 +14,11 @@ declare module '@garmin/fitsdk' {
 
   export class Encoder {
     constructor(options?: any);
-    encode(messages: any): Uint8Array;
+    onMesg(mesgNum: number, message: any): void;
     close(): Uint8Array;
-  }
-
-  export class Messages {
-    constructor(...args: any[]);
   }
 
   export class Profile {
     static MesgNum: Record<string, number>;
-  }
-
-  export class Utils {
-    static FIT_EPOCH_MS: number;
-    static convertDateTimeToDate(fitDateTime: number): Date;
   }
 }

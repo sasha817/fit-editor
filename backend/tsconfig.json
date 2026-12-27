@@ -10,6 +10,7 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
+    "noImplicitAny": false,
 
     // this avoids treating src/ as a type library
     "typeRoots": ["./node_modules/@types", "./src/types"]

@@ -1,0 +1,12 @@
+.header {
+  background-color: var(--color-primary);
+  color: var(--color-neutral-50);
+  padding: var(--space-4) var(--space-8);
+  text-align: center;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-size-2xl);
+  font-weight: 700;
+}

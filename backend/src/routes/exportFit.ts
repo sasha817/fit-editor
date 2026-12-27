@@ -1,60 +1,57 @@
-import express, { Request, Response } from 'express';
-import fs from 'fs';
-import { Decoder, Stream, Encoder, Messages } from '@garmin/fitsdk';
+import express from 'express';
+import multer from 'multer';
+import { Decoder, Stream } from '@garmin/fitsdk';
+import { previewFix } from '../helpers/semiAutomaticFix';
+import { patchFitFile } from '../helpers/fitBinaryPatcher';
 
 const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage() });
 
-router.post('/export-fit', async (req: Request, res: Response) => {
+interface IntervalEdit {
+  interval: number;
+  type: 'swim' | 'pause';
+  length: number;
+  swim_stroke?: string;
+}
+
+// --- Preview endpoint: shows what fixes would be applied ---
+router.post('/analyze-fix', upload.single('file'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+  const stream = Stream.fromBuffer(req.file.buffer);
+  const decoder = new Decoder(stream);
+
+  if (!decoder.isFIT() || !decoder.checkIntegrity()) {
+    return res.status(422).json({ error: 'Corrupt FIT file' });
+  }
+
+  const { messages } = decoder.read();
+  const preview = previewFix(messages);
+
+  res.json(preview);
+});
+
+// --- Export endpoint: binary patch the original file ---
+router.post('/export-fit', upload.single('file'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+  const semiAutomatic = req.body.semiAutomatic === 'true';
+
+  console.log('=== Binary patch export ===');
+  console.log('Semi-automatic fix:', semiAutomatic);
+
   try {
-    // 1️⃣ Read existing FIT file (best from disk or upload buffer)
-    const buffer = fs.readFileSync('uploads/original.fit');
-    const stream = Stream.fromBuffer(buffer);
+    const result = patchFitFile(req.file.buffer, semiAutomatic);
+    result.log.forEach(line => console.log(line));
 
-    const decoder = new Decoder(stream);
-    if (!decoder.isFIT() || !decoder.checkIntegrity()) {
-      return res.status(400).json({ error: 'Invalid FIT file' });
-    }
-
-    const { messages } = decoder.read(); // includes all messages: file_id, session, lap, length, etc.
-
-    // 2️⃣ Modify laps/lengths — here you’d inject the edits from frontend
-    const editedData = req.body.intervals; // Assume frontend sends an array of modified interval objects
-
-    if (messages.lap && editedData) {
-      messages.lap = messages.lap.map((lap: any, i: number) => ({
-        ...lap,
-        total_distance: editedData[i]?.length || lap.total_distance,
-        message_index: i,
-      }));
-    }
-
-    // 3️⃣ Encode to a new FIT binary
-    const encoder = new Encoder();
-
-    const fitData = encoder.encode(
-      new Messages(
-        messages.file_id,
-        messages.activity,
-        messages.session,
-        messages.lap,
-        messages.length,
-        messages.record,
-        messages.event,
-        messages.device_info,
-        messages.developer_data_id,
-        messages.field_description
-      )
-    );
-
-    // 4️⃣ Write and send
-    const outputPath = 'uploads/edited.fit';
-    fs.writeFileSync(outputPath, fitData);
-
-    res.setHeader('Content-Disposition', 'attachment; filename=edited.fit');
+    const baseName = req.file.originalname.replace(/\.fit$/i, '');
+    const timestamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '_').split('.')[0];
+    res.setHeader('Content-Disposition', `attachment; filename=${baseName}_fixed_${timestamp}.fit`);
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.send(fitData);
+    res.send(result.buffer);
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    console.error('Export failed:', err);
+    res.status(500).json({ error: err.message || 'Export failed' });
   }
 });
 

@@ -11,6 +11,7 @@ declare module 'fit-file-parser' {
   export interface FitActivity {
     sessions?: any[];
     laps?: any[];
+    lengths?: any[];
     records?: any[];
     events?: any[];
     sport?: string;

@@ -2,28 +2,89 @@ import React, { useState } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import FileUpload from './components/FileUpload';
+import Button from './components/Button';
 import { DownloadJSON } from './components/DownloadJSON';
+import styles from './App.module.css';
 
 const App: React.FC = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [intervals, setIntervals] = useState<any[]>([]); // Replace `any` with your data type if needed
-  const [isEditMode, setIsEditMode] = useState(false);
-  const [editedIntervals, setEditedIntervals] = useState<any[]>([]);
+  const [intervals, setIntervals] = useState<any[]>([]);
+  const [semiAutomaticFix, setSemiAutomaticFix] = useState(false);
+  const [suggestFixes, setSuggestFixes] = useState(true);
+  const [fixPreview, setFixPreview] = useState<any>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
 
-  const handleValidation = async () => {
-     if (!selectedFile) {
-      alert("Please select a FIT file first");
+  const toggleRow = (index: number) => {
+    setExpandedRows(prev => {
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
+  };
+
+  // Get CSS class for stroke type
+  const getStrokeClass = (stroke?: string): string => {
+    switch (stroke) {
+      case 'freestyle': return styles.strokeFreestyle;
+      case 'backstroke': return styles.strokeBackstroke;
+      case 'breaststroke': return styles.strokeBreaststroke;
+      case 'butterfly': return styles.strokeButterfly;
+      case 'drill': return styles.strokeDrill;
+      case 'mixed':
+      case 'im': return styles.strokeMixed;
+      default: return '';
+    }
+  };
+
+  // Detect suspicious lengths using same thresholds as backend semiAutomaticFix
+  const getSuspiciousLengths = (lengths: any[]): { split: Set<number>; merge: Set<number> } => {
+    const split = new Set<number>();
+    const merge = new Set<number>();
+    if (lengths.length < 2) return { split, merge };
+
+    const activeLengths = lengths.filter((l: any) => l.type === 'active' && l.stroke !== 'drill');
+    if (activeLengths.length < 2) return { split, merge };
+
+    const times = activeLengths.map((l: any) => parseFloat(l.time) || 0);
+    const avg = times.reduce((a, b) => a + b, 0) / times.length;
+    const sorted = [...times].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    const median = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+
+    const splitThreshold = avg * 1.5;
+    const veryShortThreshold = median * 0.5;
+
+    lengths.forEach((l: any, idx: number) => {
+      if (l.type !== 'active' || l.stroke === 'drill') return;
+      const t = parseFloat(l.time) || 0;
+      if (t > splitThreshold) split.add(idx);
+      if (t < veryShortThreshold) merge.add(idx);
+    });
+
+    return { split, merge };
+  };
+
+  const handleValidation = async (fileToValidate?: File) => {
+    const file = fileToValidate ?? selectedFile;
+    if (!file) {
+      setError('Please select a FIT file first');
       return;
     }
 
+    setLoading(true);
     const formData = new FormData();
-    formData.append("file", selectedFile);
+    formData.append('file', file);
 
     try {
       const response = await fetch(`${import.meta.env.VITE_API_URL}/api/validate`, {
-        method: "POST",
+        method: 'POST',
         body: formData,
       });
 
@@ -33,287 +94,326 @@ const App: React.FC = () => {
       }
 
       const result = await response.json();
-      console.log("Backend response:", result);
 
       if (result.valid && result.intervals) {
         setIntervals(result.intervals);
         setError(null);
+        setExpandedRows(new Set());
       } else {
-        setError(result.error || "No valid data found.");
+        setError(result.error || 'No valid data found.');
+        return;
+      }
+
+      if (suggestFixes) {
+        const analyzeFormData = new FormData();
+        analyzeFormData.append('file', file);
+        const analyzeResponse = await fetch(`${import.meta.env.VITE_API_URL}/api/analyze-fix`, {
+          method: 'POST',
+          body: analyzeFormData,
+        });
+        if (analyzeResponse.ok) {
+          const preview = await analyzeResponse.json();
+          setFixPreview(preview);
+        }
+      } else {
+        setFixPreview(null);
       }
     } catch (err: any) {
-      console.error("Upload failed:", err);
+      console.error('Upload failed:', err);
       setError(err.message);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleEditor = () => {
-    setIsEditMode(true);
-    setEditedIntervals([...intervals]); // copy current data for editing
+  const handleFileSelect = (file: File | null) => {
+    setSelectedFile(file);
+    if (file) {
+      handleValidation(file);
+    } else {
+      setIntervals([]);
+      setFixPreview(null);
+      setError(null);
+    }
   };
 
-  const handleSave = () => {
-    setIsEditMode(false);
-    setIntervals(editedIntervals); // commit edits
-  };
+  const handleExport = async (applyFixes?: boolean) => {
+    if (!selectedFile) {
+      setError('No file selected for export');
+      return;
+    }
 
-  const handleExport = async () => {
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+
+    const editsToSend = intervals.map(row => ({
+      interval: row.interval,
+      type: row.type,
+      length: row.length,
+      swim_stroke: row.swim_stroke,
+    }));
+    formData.append('edits', JSON.stringify(editsToSend));
+    formData.append('semiAutomatic', (applyFixes ?? semiAutomaticFix).toString());
+
     const response = await fetch(`${import.meta.env.VITE_API_URL}/api/export-fit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ intervals }), // edited intervals
+      method: 'POST',
+      body: formData,
     });
 
     if (!response.ok) {
-      alert("Export failed");
+      setError('Export failed');
       return;
     }
 
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
+    const link = document.createElement('a');
     link.href = url;
-    link.download = "edited.fit";
+    const baseName = selectedFile.name.replace(/\.fit$/i, '');
+    const now = new Date();
+    const timestamp = now.toISOString().replace(/[-:]/g, '').replace('T', '_').split('.')[0];
+    link.download = `${baseName}_fixed_${timestamp}.fit`;
     link.click();
   };
 
-return (
-  <div style={{
-    minHeight: '100vh',
-    display: 'flex',
-    flexDirection: 'column'
-  }}>
-    <Header />
+  const handlePreviewFix = async () => {
+    if (!selectedFile) {
+      setError('No file selected');
+      return;
+    }
 
-    <main style={{
-      flex: 1,
-      maxWidth: '800px',
-      margin: '2rem auto',
-      padding: '1rem',
-      textAlign: 'center'
-    }}>
-      <p style={{ marginBottom: '1.5rem', fontSize: '1.1rem', color: '#333' }}>
-        Upload your swimming activity file (.fit) to view and validate its intervals.
-      </p>
+    setPreviewLoading(true);
+    const formData = new FormData();
+    formData.append('file', selectedFile);
 
-      <FileUpload onFileSelected={setSelectedFile} />
+    try {
+      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/analyze-fix`, {
+        method: 'POST',
+        body: formData,
+      });
 
-      <div style={{
-        display: 'flex',
-        justifyContent: 'center',
-        gap: '1rem',
-        marginTop: '1.5rem'
-      }}>
-        <button
-          onClick={handleValidation}
-          disabled={loading}
-          style={{
-            backgroundColor: '#007bff',
-            color: 'white',
-            padding: '0.7rem 1.2rem',
-            border: 'none',
-            borderRadius: '5px',
-            cursor: 'pointer',
-          }}
-        >
-          {loading ? 'Processing...' : 'Validate / View File'}
-        </button>
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Server error: ${errorText}`);
+      }
 
-        <button
-          onClick={handleEditor}
-          disabled={loading}
-          style={{
-            backgroundColor: '#28a745',
-            color: 'white',
-            padding: '0.7rem 1.2rem',
-            border: 'none',
-            borderRadius: '5px',
-            cursor: 'pointer'
-          }}
-        >
-          Go to Editor
-        </button>
-      </div>
+      const result = await response.json();
+      setFixPreview(result);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
-      {error && (
-        <div style={{
-          marginTop: '1.5rem',
-          padding: '0.8rem',
-          backgroundColor: '#fdecea',
-          color: '#611a15',
-          borderRadius: '5px'
-        }}>
-          <strong>Error:</strong> {error}
-        </div>
-      )}
+  return (
+    <div className={styles.container}>
+      <Header />
 
-      {intervals.length > 0 && (
-        <div style={{
-          marginTop: '2rem',
-          overflowX: 'auto'
-        }}>
-          <table style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            border: '1px solid #ccc'
-          }}>
-            <thead style={{ backgroundColor: '#004d99', color: 'white' }}>
-              <tr>
-                <th style={{ padding: '0.5rem' }}>#</th>
-                <th style={{ padding: '0.5rem' }}>Type</th>
-                <th style={{ padding: '0.5rem' }}>Length, m</th>
-                <th style={{ padding: '0.5rem' }}>Elapsed time</th>
-                <th style={{ padding: '0.5rem' }}>Pace (/100m)</th>
-                <th style={{ padding: '0.5rem' }}>Strokes</th>
-                <th style={{ padding: '0.5rem' }}>Swolf</th>
-                <th style={{ padding: '0.5rem' }}>Stroke type</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isEditMode
-                ? editedIntervals.map((row, index) => (
-                    <tr key={index}>
-                      <td>{row.interval}</td>
+      <main className={styles.main}>
+        <p className={styles.intro}>
+          Select a swimming activity file (.fit) to view &amp; analyze its intervals.
+        </p>
 
-                      {/* Interval type */}
-                      <td>
-                        <select
-                          value={row.type || "swim"}
-                          onChange={(e) => {
-                            const newData = [...editedIntervals];
-                            newData[index].type = e.target.value;
-                            setEditedIntervals(newData);
-                          }}
-                        >
-                          <option value="swim">Swim</option>
-                          <option value="pause">Pause</option>
-                        </select>
-                      </td>
+        <FileUpload onFileSelected={handleFileSelect} />
 
-                      {/* Interval length (editable numeric value) */}
-                      <td>
-                        <input
-                          type="number"
-                          value={row.length ?? 25}
-                          onChange={(e) => {
-                            const newData = [...editedIntervals];
-                            newData[index].length = parseInt(e.target.value);
-                            setEditedIntervals(newData);
-                          }}
-                          style={{ width: '4rem', textAlign: 'center' }}
-                        />
-                      </td>
+        {loading && (
+          <p className={styles.loadingText}>Analyzing file...</p>
+        )}
 
-                      {/* Read-only pace, strokes, swolf */}
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.time_str}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.pace}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.strokes}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.swolf}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.swim_stroke}</td>
-                    </tr>
-                  ))
-                : intervals.map((row, index) => (
-                    <tr key={index}>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.interval}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.type}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.length}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.time_str}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.pace}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.strokes}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.swolf}</td>
-                      <td style={{ border: '1px solid #ccc', padding: '0.4rem' }}>{row.swim_stroke}</td>
-                    </tr>
-                  ))
-              }
-            </tbody>
+        <label className={styles.checkboxLabel}>
+          <input
+            type="checkbox"
+            checked={suggestFixes}
+            onChange={(e) => setSuggestFixes(e.target.checked)}
+          />
+          Suggest semi-automatic fixes
+        </label>
 
-          </table>
-            <div style={{ marginTop: '1.5rem' }}>
-              {!isEditMode ? (
-                <button
-                  onClick={handleEditor}
-                  style={{
-                    backgroundColor: '#ffc107',
-                    color: 'black',
-                    padding: '0.6rem 1.2rem',
-                    borderRadius: '5px',
-                    cursor: 'pointer'
-                  }}
+        {error && (
+          <div className={styles.errorBox}>
+            <strong>Error:</strong> {error}
+          </div>
+        )}
+
+        {fixPreview && fixPreview.changes.length > 0 && (
+          <div className={styles.suggestionsPanel}>
+            <h4 className={styles.suggestionsTitle}>Suggested Fixes</h4>
+            <p className={styles.suggestionsSummary}>
+              {fixPreview.summary.total} issue(s) detected: {fixPreview.summary.splits} split(s), {fixPreview.summary.merges} merge(s), {fixPreview.summary.strokeFixes} stroke fix(es)
+            </p>
+            <ul className={styles.suggestionsList}>
+              {fixPreview.changes.map((change: any, i: number) => (
+                <li key={i}>
+                  <strong>Lap {change.lapIndex + 1}</strong> ({change.lapDistance}m): {change.description}
+                </li>
+              ))}
+            </ul>
+            <Button variant="success" onClick={() => handleExport(true)}>
+              Apply Fixes &amp; Export .FIT
+            </Button>
+          </div>
+        )}
+
+        {intervals.length > 0 && (
+          <div className={styles.tableContainer}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th className={styles.expandCell}></th>
+                  <th>#</th>
+                  <th>Type</th>
+                  <th>Length, m</th>
+                  <th>Elapsed time</th>
+                  <th>Pace (/100m)</th>
+                  <th>Strokes</th>
+                  <th>Swolf</th>
+                  <th>Stroke type</th>
+                </tr>
+              </thead>
+              <tbody>
+                {intervals.map((row, index) => {
+                  const suspicious = row.lengths ? getSuspiciousLengths(row.lengths) : { split: new Set(), merge: new Set() };
+                  const strokeClass = row.type === 'swim' ? getStrokeClass(row.swim_stroke) : '';
+
+                  return (
+                    <React.Fragment key={index}>
+                      <tr className={strokeClass}>
+                        <td className={styles.expandCell}>
+                          {row.lengths && row.lengths.length > 0 && (
+                            <button
+                              onClick={() => toggleRow(index)}
+                              className={styles.expandButton}
+                              title={expandedRows.has(index) ? 'Collapse lengths' : 'Expand lengths'}
+                            >
+                              {expandedRows.has(index) ? '▼' : '▶'}
+                            </button>
+                          )}
+                        </td>
+                        <td>{row.interval}</td>
+                        <td>{row.type}</td>
+                        <td>{row.length}</td>
+                        <td>{row.time_str}</td>
+                        <td>{row.pace}</td>
+                        <td>{row.strokes}</td>
+                        <td>{row.swolf}</td>
+                        <td>{row.swim_stroke}</td>
+                      </tr>
+                      {expandedRows.has(index) && row.lengths && row.lengths.length > 0 && (
+                        <tr>
+                          <td colSpan={9} className={styles.lengthsPanel}>
+                            <table className={styles.lengthsTable}>
+                              <thead>
+                                <tr>
+                                  <th>Length #</th>
+                                  <th>Time</th>
+                                  <th>Strokes</th>
+                                  <th>Swolf</th>
+                                  <th>Stroke</th>
+                                  <th>Type</th>
+                                  <th>Flag</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {row.lengths.map((len: any, lenIdx: number) => {
+                                  const isSplit = suspicious.split.has(lenIdx);
+                                  const isMerge = suspicious.merge.has(lenIdx);
+                                  const rowClass = isSplit ? styles.suspiciousSplit : isMerge ? styles.suspiciousMerge : '';
+
+                                  return (
+                                    <tr key={lenIdx} className={rowClass}>
+                                      <td>{len.index}</td>
+                                      <td>{len.time_str} ({len.time}s)</td>
+                                      <td>{len.strokes}</td>
+                                      <td>{len.swolf ?? '—'}</td>
+                                      <td>{len.stroke}</td>
+                                      <td>
+                                        <span className={`${styles.typeBadge} ${len.type === 'active' ? styles.typeBadgeActive : styles.typeBadgeIdle}`}>
+                                          {len.type}
+                                        </span>
+                                      </td>
+                                      <td>
+                                        {isSplit && (
+                                          <span className={`${styles.flagBadge} ${styles.flagBadgeSplit}`}>
+                                            Split?
+                                          </span>
+                                        )}
+                                        {isMerge && (
+                                          <span className={`${styles.flagBadge} ${styles.flagBadgeMerge}`}>
+                                            Merge?
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            <div className={styles.actions}>
+              <DownloadJSON data={intervals} fileName="updated_swim_activity" />
+              <label className={styles.checkboxLabel}>
+                <input
+                  type="checkbox"
+                  checked={semiAutomaticFix}
+                  onChange={(e) => setSemiAutomaticFix(e.target.checked)}
+                />
+                Semi-automatic lap fix
+              </label>
+              {semiAutomaticFix && (
+                <Button
+                  variant="secondary"
+                  onClick={handlePreviewFix}
+                  disabled={previewLoading}
                 >
-                  Go to Edit Mode
-                </button>
-              ) : (
-                <button
-                  onClick={handleSave}
-                  style={{
-                    backgroundColor: '#28a745',
-                    color: 'white',
-                    padding: '0.6rem 1.2rem',
-                    borderRadius: '5px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Save Changes
-                </button>
+                  {previewLoading ? 'Analyzing...' : 'Preview Fixes'}
+                </Button>
               )}
-              &nbsp;
-              {!isEditMode && intervals.length > 0 && (
-                <DownloadJSON data={intervals} fileName="updated_swim_activity" />
-              )}
-              &nbsp;
-              {!isEditMode && intervals.length > 0 && (
-                <button
-                  onClick={async () => {
-                    try {
-                      const response = await fetch(
-                        `${import.meta.env.VITE_API_URL}/api/export-fit`,
-                        {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ intervals }),
-                        }
-                      );
-
-                      if (!response.ok) {
-                        const text = await response.text();
-                        alert("Export failed:\n" + text);
-                        return;
-                      }
-
-                      const blob = await response.blob();
-                      const url = URL.createObjectURL(blob);
-                      const link = document.createElement("a");
-                      link.href = url;
-                      link.download = "edited.fit";
-                      link.click();
-                    } catch (err) {
-                      alert("Error exporting FIT file");
-                      console.error(err);
-                    }
-                  }}
-                  style={{
-                    marginTop: "1rem",
-                    backgroundColor: "#007bff",
-                    color: "white",
-                    padding: "0.7rem 1.2rem",
-                    border: "none",
-                    borderRadius: "5px",
-                    cursor: "pointer",
-                  }}
-                >
-                  Export .FIT File
-                </button>
-              )}
-
+              <Button variant="primary" onClick={() => handleExport()}>
+                Export .FIT File
+              </Button>
             </div>
-        </div>
-      )}
-    </main>
 
-    <Footer />
-  </div>
-);
+            {fixPreview && (
+              <div className={styles.fixPreviewPanel}>
+                <h3 className={styles.fixPreviewTitle}>Fix Preview</h3>
+                <p>
+                  <strong>{fixPreview.summary.total}</strong> change(s):{' '}
+                  {fixPreview.summary.splits} split(s),{' '}
+                  {fixPreview.summary.merges} merge(s),{' '}
+                  {fixPreview.summary.strokeFixes} stroke fix(es)
+                </p>
+                {fixPreview.changes.length === 0 ? (
+                  <p className={styles.cleanMessage}>No issues detected — file is clean.</p>
+                ) : (
+                  <ul className={styles.fixPreviewList}>
+                    {fixPreview.changes.map((change: any, i: number) => (
+                      <li key={i}>
+                        <strong>Lap {change.lapIndex + 1}</strong> ({change.lapDistance}m): {change.description}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <button onClick={() => setFixPreview(null)} className={styles.closeButton}>
+                  Close
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
 
+      <Footer />
+    </div>
+  );
 };
 
 export default App;

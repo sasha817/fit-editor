@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import styles from './FileUpload.module.css';
 
 type FileUploadProps = {
   onFileSelected: (file: File | null) => void;
@@ -14,27 +15,18 @@ const FileUpload: React.FC<FileUploadProps> = ({ onFileSelected }) => {
   };
 
   return (
-    <div style={{ margin: '1rem 0', textAlign: 'center' }}>
+    <div className={styles.uploadContainer}>
       <input
         type="file"
         id="fitFileInput"
         accept=".fit"
         onChange={handleFileChange}
-        style={{ display: 'none' }}
+        className={styles.fileInput}
       />
-      <label
-        htmlFor="fitFileInput"
-        style={{
-          backgroundColor: '#004d99',
-          color: 'white',
-          padding: '0.6rem 1.2rem',
-          borderRadius: '5px',
-          cursor: 'pointer'
-        }}
-      >
+      <label htmlFor="fitFileInput" className={styles.fileLabel}>
         Choose .FIT File
       </label>
-      <p style={{ marginTop: '0.5rem', fontStyle: 'italic' }}>{fileName}</p>
+      <p className={styles.fileName}>{fileName}</p>
     </div>
   );
 };
