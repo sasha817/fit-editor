@@ -218,7 +218,10 @@ const App: React.FC = () => {
         <FileUpload onFileSelected={handleFileSelect} />
 
         {loading && (
-          <p className={styles.loadingText}>Analyzing file...</p>
+          <p className={styles.loadingText}>
+            <span className={styles.spinner} />
+            Analyzing file...
+          </p>
         )}
 
         <label className={styles.checkboxLabel}>
